@@ -1,7 +1,7 @@
 {
   "name": "aledepov-tpv",
   "productName": "TPVAP",
-  "version": "1.5.3",
+  "version": "1.6.0",
   "description": "TPVAP (antes APTPV), el TPV de ALEDEPOV para Windows: abre TPV → Tienda del panel a pantalla completa, imprime tickets sin diálogo y gestiona impresora, cajón, visor y 2º monitor.",
   "author": "ALEDEPOV",
   "license": "UNLICENSED",
@@ -9,7 +9,8 @@
   "main": "src/main.js",
   "scripts": {
     "start": "electron .",
-    "check": "node --check src/main.js && node --check src/updater.js && node --check src/raw-print.js && node --check src/preload.js && node --check src/settings-preload.js && node --check src/config.js",
+    "check": "node --check src/main.js && node --check src/updater.js && node --check src/raw-print.js && node --check src/preload.js && node --check src/settings-preload.js && node --check src/config.js && node --check src/offline-store.js && node --check src/offline-sync.js && node --test",
+    "test": "node --test",
     "dist:win": "electron-builder --win --x64 --publish never",
     "dist:win:linux": "electron-builder --win zip --x64 --publish never --config.win.signAndEditExecutable=false"
   },
@@ -80,6 +81,7 @@
     }
   },
   "dependencies": {
-    "electron-updater": "6.8.11"
+    "electron-updater": "6.8.11",
+    "qrcode-generator": "2.0.4"
   }
 }

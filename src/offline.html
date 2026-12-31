@@ -72,6 +72,8 @@
       <p>Dirección: <code id="url"></code></p>
       <p id="error"></p>
       <p>Comprueba la conexión a Internet del equipo. Si la dirección no es correcta, cámbiala en la configuración.</p>
+      <p id="sell" hidden></p>
+      <p id="pending" hidden></p>
       <div class="actions">
         <button class="primary" id="retry" type="button">Reintentar</button>
         <button id="settings" type="button">Configuración de este equipo</button>
@@ -81,6 +83,18 @@
       const q = new URLSearchParams(location.search);
       document.getElementById("url").textContent = q.get("url") || "";
       document.getElementById("error").textContent = q.get("error") ? `Detalle: ${q.get("error")}` : "";
+      // Por qué no se puede vender sin conexión (ADR-011) y ventas sin conexión aún por enviar.
+      const sell = document.getElementById("sell");
+      if (q.get("sell")) {
+        sell.textContent = `Venta sin conexión: ${q.get("sell")}`;
+        sell.hidden = false;
+      }
+      const pending = Number(q.get("pending") || 0);
+      if (pending > 0) {
+        const p = document.getElementById("pending");
+        p.textContent = `Ventas sin conexión pendientes de enviar: ${pending}. Se envían solas al volver la conexión.`;
+        p.hidden = false;
+      }
       document.getElementById("retry").addEventListener("click", () => window.aledepovDesktop.retry());
       document.getElementById("settings").addEventListener("click", () => window.aledepovDesktop.openSettings());
     </script>

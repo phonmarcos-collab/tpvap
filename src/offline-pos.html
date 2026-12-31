@@ -1,0 +1,610 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; img-src 'self' data:"
+    />
+    <title>TPVAP · Venta sin conexión</title>
+    <!--
+      Venta sin conexión (ADR-011 de aledepov-platform). Vende con la instantánea guardada (catálogo, caja
+      abierta y serie del equipo); los precios y el número los pone el proceso principal, no esta página.
+      Cada venta queda en la cola del equipo antes de imprimir el ticket y se envía sola al volver la red.
+      Todo el texto se pone con textContent: nada de HTML desde datos.
+    -->
+    <style>
+      :root {
+        color-scheme: dark;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        height: 100vh;
+        display: grid;
+        grid-template-rows: auto 1fr auto;
+        background: #061326;
+        color: #f4f6fc;
+        font:
+          16px/1.4 "Segoe UI",
+          system-ui,
+          sans-serif;
+      }
+      header,
+      footer {
+        display: flex;
+        align-items: center;
+        gap: 16px;
+        padding: 10px 16px;
+        background: #0b1d38;
+        border-bottom: 1px solid #22406b;
+      }
+      footer {
+        border-top: 1px solid #22406b;
+        border-bottom: 0;
+        font-size: 0.9rem;
+        color: #a9b6cc;
+      }
+      header h1 {
+        margin: 0;
+        font-size: 1.1rem;
+      }
+      .badge {
+        padding: 2px 10px;
+        border: 1px solid #12f20a;
+        border-radius: 999px;
+        color: #12f20a;
+        font-weight: 700;
+        font-size: 0.85rem;
+      }
+      .spacer {
+        flex: 1;
+      }
+      main {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 16px;
+        padding: 16px;
+        min-height: 0;
+      }
+      section {
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+        min-height: 0;
+        padding: 14px;
+        border: 1px solid #22406b;
+        border-radius: 10px;
+        background: #0b1d38;
+      }
+      h2 {
+        margin: 0;
+        font-size: 1rem;
+        color: #a9b6cc;
+      }
+      input {
+        width: 100%;
+        padding: 10px 12px;
+        border-radius: 6px;
+        border: 1px solid #22406b;
+        background: #061326;
+        color: #f4f6fc;
+        font: inherit;
+      }
+      ul {
+        list-style: none;
+        margin: 0;
+        padding: 0;
+        overflow: auto;
+      }
+      li button {
+        width: 100%;
+        display: flex;
+        justify-content: space-between;
+        gap: 8px;
+        text-align: left;
+      }
+      button {
+        padding: 10px 14px;
+        border-radius: 6px;
+        border: 1px solid #22406b;
+        background: #12294d;
+        color: #f4f6fc;
+        font: inherit;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      button:disabled {
+        opacity: 0.45;
+        cursor: not-allowed;
+      }
+      button.primary {
+        background: #12f20a;
+        border-color: #12f20a;
+        color: #061326;
+      }
+      table {
+        width: 100%;
+        border-collapse: collapse;
+      }
+      td {
+        padding: 6px 4px;
+        border-bottom: 1px solid #22406b;
+      }
+      td.num {
+        text-align: right;
+        white-space: nowrap;
+      }
+      .cart {
+        flex: 1;
+        overflow: auto;
+      }
+      .total {
+        display: flex;
+        justify-content: space-between;
+        font-size: 1.6rem;
+        font-weight: 700;
+      }
+      .row {
+        display: flex;
+        gap: 8px;
+        align-items: center;
+      }
+      .muted {
+        color: #a9b6cc;
+      }
+      .msg {
+        min-height: 1.4em;
+        color: #f4f6fc;
+        font-weight: 600;
+      }
+      .done {
+        font-size: 1.4rem;
+        font-weight: 700;
+      }
+      [hidden] {
+        display: none !important;
+      }
+      /* Ticket (80 mm): solo se ve al imprimir. */
+      #ticket {
+        display: none;
+      }
+      @page {
+        size: 80mm auto;
+        margin: 0;
+      }
+      @media print {
+        body {
+          display: block;
+          height: auto;
+          background: #fff;
+          color: #000;
+        }
+        body > :not(#ticket) {
+          display: none !important;
+        }
+        #ticket {
+          display: block;
+          width: 72mm;
+          margin: 0 auto;
+          padding: 2mm 0;
+          font:
+            11px/1.3 "Segoe UI",
+            Arial,
+            sans-serif;
+          color: #000;
+        }
+        #ticket .c {
+          text-align: center;
+        }
+        #ticket hr {
+          border: 0;
+          border-top: 1px dashed #000;
+          margin: 2mm 0;
+        }
+        #ticket table td {
+          border: 0;
+          padding: 0.5mm 0;
+          vertical-align: top;
+        }
+        #ticket .big {
+          font-size: 14px;
+          font-weight: 700;
+        }
+        #ticket .test {
+          border: 1px solid #000;
+          padding: 1mm;
+          text-align: center;
+          font-weight: 700;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <span class="badge">SIN CONEXIÓN</span>
+      <h1>Venta sin conexión</h1>
+      <span class="muted" id="device"></span>
+      <span class="spacer"></span>
+      <span class="msg" id="net"></span>
+      <button type="button" id="back" hidden>Volver al TPV</button>
+    </header>
+    <main>
+      <section aria-label="Artículos">
+        <h2>Artículo (código de barras, referencia o nombre)</h2>
+        <input id="search" autocomplete="off" placeholder="Escanea o escribe y pulsa Intro" autofocus />
+        <ul id="results"></ul>
+        <p class="muted">
+          Sin conexión solo se venden artículos del catálogo, sin IMEI, talla/color ni compuestos. Hasta
+          400,00 €, en efectivo o con tarjeta (datáfono). Nada de facturas completas, devoluciones ni cierre
+          de caja: se hace al volver la conexión.
+        </p>
+      </section>
+      <section aria-label="Ticket">
+        <h2>Ticket</h2>
+        <div class="cart">
+          <table>
+            <tbody id="cart"></tbody>
+          </table>
+        </div>
+        <div class="total"><span>Total</span><span id="total">0,00 €</span></div>
+        <div id="pay" class="row">
+          <button type="button" class="primary" id="cash">Efectivo</button>
+          <button type="button" class="primary" id="card">Tarjeta</button>
+          <button type="button" id="clear">Vaciar</button>
+        </div>
+        <div id="cashBox" class="row" hidden>
+          <label for="tendered">Entregado</label>
+          <input id="tendered" inputmode="decimal" />
+          <button type="button" class="primary" id="cashOk">Cobrar</button>
+          <button type="button" id="cashCancel">Cancelar</button>
+        </div>
+        <div id="cardBox" class="row" hidden>
+          <span>¿El datáfono ha aprobado el pago?</span>
+          <button type="button" class="primary" id="cardOk">Sí, cobrar</button>
+          <button type="button" id="cardCancel">No</button>
+        </div>
+        <div id="doneBox" hidden>
+          <p class="done" id="doneText"></p>
+          <div class="row">
+            <button type="button" class="primary" id="next">Nueva venta</button>
+            <button type="button" id="reprint">Reimprimir ticket</button>
+            <button type="button" id="drawer">Abrir cajón</button>
+          </div>
+        </div>
+        <p class="msg" id="msg" role="status"></p>
+      </section>
+    </main>
+    <footer>
+      <span id="pending"></span>
+      <span id="age"></span>
+      <span class="spacer"></span>
+      <button type="button" id="retry">Reintentar conexión</button>
+    </footer>
+
+    <div id="ticket" aria-hidden="true"></div>
+
+    <script>
+      "use strict";
+      const api = window.aledepovDesktop.offline;
+      const $ = (id) => document.getElementById(id);
+      const el = (tag, text, cls) => {
+        const e = document.createElement(tag);
+        if (text !== undefined && text !== null) e.textContent = text;
+        if (cls) e.className = cls;
+        return e;
+      };
+
+      // Importes en céntimos y cantidades en milésimas: sin coma flotante (el total bueno lo calcula el
+      // proceso principal; aquí solo se muestra).
+      const cents = (s) => {
+        const m = /^(\d+)(?:[.,](\d{1,2}))?$/.exec(String(s).trim());
+        return m ? Number(m[1]) * 100 + Number((m[2] || "").padEnd(2, "0")) : null;
+      };
+      const milli = (s) => {
+        const m = /^(\d+)(?:\.(\d{1,3}))?$/.exec(String(s).trim());
+        return m ? Number(m[1]) * 1000 + Number((m[2] || "").padEnd(3, "0")) : null;
+      };
+      const milliStr = (v) => {
+        const dec = String(v % 1000).padStart(3, "0").replace(/0+$/, "");
+        return dec ? `${Math.floor(v / 1000)}.${dec}` : String(Math.floor(v / 1000));
+      };
+      const eur = (c) =>
+        `${c < 0 ? "-" : ""}${Math.floor(Math.abs(c) / 100).toLocaleString("es-ES")},${String(Math.abs(c) % 100).padStart(2, "0")} €`;
+      const madrid = (iso) =>
+        new Intl.DateTimeFormat("es-ES", {
+          timeZone: "Europe/Madrid",
+          dateStyle: "short",
+          timeStyle: "short",
+        }).format(new Date(iso));
+
+      let state = null;
+      let byCode = new Map();
+      let cart = []; // { product, qty (milésimas) }
+      let lastSale = null;
+      let busy = false;
+
+      function msg(text) {
+        $("msg").textContent = text || "";
+      }
+
+      function lineCents(l) {
+        return Math.floor((2 * l.qty * cents(l.product.price) + 1000) / 2000);
+      }
+
+      function renderCart() {
+        const body = $("cart");
+        body.replaceChildren();
+        let total = 0;
+        cart.forEach((l, i) => {
+          const tr = document.createElement("tr");
+          const name = el("td");
+          name.append(el("div", l.product.name), el("div", `${l.product.sku} · ${eur(cents(l.product.price))}`, "muted"));
+          const qty = el("td", null, "num");
+          const minus = el("button", "−");
+          minus.type = "button";
+          minus.setAttribute("aria-label", "Una menos");
+          minus.onclick = () => changeQty(i, -1000);
+          const plus = el("button", "+");
+          plus.type = "button";
+          plus.setAttribute("aria-label", "Una más");
+          plus.onclick = () => changeQty(i, 1000);
+          qty.append(minus, el("span", ` ${milliStr(l.qty)} `), plus);
+          const amount = lineCents(l);
+          total += amount;
+          tr.append(name, qty, el("td", eur(amount), "num"));
+          body.append(tr);
+        });
+        $("total").textContent = eur(total);
+        const empty = cart.length === 0;
+        $("cash").disabled = empty || busy;
+        $("card").disabled = empty || busy;
+        $("clear").disabled = empty || busy;
+        return total;
+      }
+
+      function changeQty(i, delta) {
+        if (lastSale) return;
+        cart[i].qty += delta;
+        if (cart[i].qty <= 0) cart.splice(i, 1);
+        renderCart();
+      }
+
+      function add(product, units = 1000) {
+        if (lastSale) newSale();
+        const found = cart.find((l) => l.product.id === product.id);
+        if (found) found.qty += units;
+        else cart.push({ product, qty: units });
+        msg("");
+        renderCart();
+      }
+
+      function search(text) {
+        const q = text.trim().toLowerCase();
+        const list = $("results");
+        list.replaceChildren();
+        if (!q || !state) return [];
+        const hits = state.products
+          .filter((p) => p.sku.toLowerCase().includes(q) || p.name.toLowerCase().includes(q))
+          .slice(0, 30);
+        for (const p of hits) {
+          const b = el("button");
+          b.type = "button";
+          b.append(el("span", `${p.name} (${p.sku})`), el("span", eur(cents(p.price))));
+          b.onclick = () => {
+            add(p);
+            $("search").value = "";
+            search("");
+            $("search").focus();
+          };
+          const li = el("li");
+          li.append(b);
+          list.append(li);
+        }
+        return hits;
+      }
+
+      $("search").addEventListener("input", (e) => search(e.target.value));
+      $("search").addEventListener("keydown", (e) => {
+        if (e.key !== "Enter") return;
+        const text = e.target.value.trim();
+        if (!text) return;
+        const code = byCode.get(text);
+        const sku = state.products.find((p) => p.sku.toLowerCase() === text.toLowerCase());
+        const hits = search(text);
+        if (code) add(code.product, code.units);
+        else if (sku) add(sku);
+        else if (hits.length === 1) add(hits[0]);
+        else {
+          msg(hits.length ? "Varios artículos: elige uno de la lista." : `No está en el catálogo guardado: ${text}`);
+          return;
+        }
+        e.target.value = "";
+        search("");
+      });
+
+      function showPay(which) {
+        $("pay").hidden = which !== null;
+        $("cashBox").hidden = which !== "cash";
+        $("cardBox").hidden = which !== "card";
+      }
+
+      $("cash").onclick = () => {
+        $("tendered").value = (renderCart() / 100).toFixed(2).replace(".", ",");
+        showPay("cash");
+        $("tendered").select();
+      };
+      $("card").onclick = () => showPay("card");
+      $("cashCancel").onclick = () => showPay(null);
+      $("cardCancel").onclick = () => showPay(null);
+      $("clear").onclick = () => {
+        cart = [];
+        renderCart();
+      };
+      $("tendered").addEventListener("keydown", (e) => {
+        if (e.key === "Enter") $("cashOk").click();
+      });
+      $("cashOk").onclick = () => {
+        const c = cents($("tendered").value);
+        if (c === null) return msg("Importe entregado no válido.");
+        sell({ method: "cash", amountTendered: (c / 100).toFixed(2) });
+      };
+      $("cardOk").onclick = () => sell({ method: "card" });
+
+      async function sell(payment) {
+        if (busy) return;
+        busy = true;
+        msg("Cobrando…");
+        const cartWire = cart.map((l) => ({ productId: l.product.id, quantity: milliStr(l.qty) }));
+        const res = await api.sell(cartWire, payment);
+        busy = false;
+        if (!res || !res.ok) {
+          msg(res?.error || "No se pudo cobrar.");
+          renderCart();
+          return;
+        }
+        lastSale = res;
+        showPay(null);
+        $("pay").hidden = true;
+        $("doneBox").hidden = false;
+        const change = res.sale.ticket.change;
+        $("doneText").textContent =
+          `Cobrado ${eur(cents(res.sale.total))} · ${res.sale.numSerie}` + (change !== null ? ` · Cambio ${eur(cents(change))}` : "");
+        msg("");
+        buildTicket(res);
+        await printTicket();
+        if (payment.method === "cash") await openDrawer();
+        await refresh();
+      }
+
+      async function printTicket() {
+        const r = await api.print();
+        if (r && !r.ok && r.reason !== "cancelled") msg(`No se imprimió el ticket: ${r.reason || "error"}. Usa «Reimprimir ticket».`);
+      }
+      async function openDrawer() {
+        const r = await api.drawer();
+        if (r && !r.ok) msg(`Cajón: ${r.reason || "no se pudo abrir"}`);
+      }
+      $("reprint").onclick = () => printTicket();
+      $("drawer").onclick = () => openDrawer();
+
+      function newSale() {
+        lastSale = null;
+        cart = [];
+        $("doneBox").hidden = true;
+        showPay(null);
+        renderCart();
+        $("search").focus();
+      }
+      $("next").onclick = newSale;
+
+      /** Ticket (factura simplificada) con el QR tributario arriba, como el del panel. */
+      function buildTicket({ sale, qr }) {
+        const t = $("ticket");
+        t.replaceChildren();
+        const issuer = state.issuer;
+        if (issuer.environment === "pruebas") t.append(el("div", "ENTORNO DE PRUEBAS · SIN VALIDEZ FISCAL", "test"));
+        const qrBox = el("div", null, "c");
+        qrBox.append(el("div", "QR tributario:"));
+        const NS = "http://www.w3.org/2000/svg";
+        const svg = document.createElementNS(NS, "svg");
+        svg.setAttribute("viewBox", `0 0 ${qr.size} ${qr.size}`);
+        svg.setAttribute("width", "40mm");
+        svg.setAttribute("height", "40mm");
+        svg.setAttribute("shape-rendering", "crispEdges");
+        svg.setAttribute("role", "img");
+        svg.setAttribute("aria-label", "QR tributario");
+        const bg = document.createElementNS(NS, "rect");
+        bg.setAttribute("width", String(qr.size));
+        bg.setAttribute("height", String(qr.size));
+        bg.setAttribute("fill", "#fff");
+        const pathEl = document.createElementNS(NS, "path");
+        pathEl.setAttribute("d", qr.d);
+        pathEl.setAttribute("fill", "#000");
+        svg.append(bg, pathEl);
+        qrBox.append(svg, el("div", "VERI*FACTU", "big"));
+        t.append(qrBox, el("hr"));
+        const head = el("div", null, "c");
+        head.append(el("strong", issuer.tradeName || issuer.legalName), el("div", issuer.legalName), el("div", `NIF ${issuer.nif}`));
+        const a = issuer.address;
+        if (a) {
+          const l1 = [a.line1, a.line2].filter(Boolean).join(", ");
+          const l2 = [a.postalCode, a.city].filter(Boolean).join(" ");
+          if (l1) head.append(el("div", l1));
+          if (l2) head.append(el("div", l2));
+        }
+        if (issuer.phone) head.append(el("div", `Tel. ${issuer.phone}`));
+        t.append(head, el("hr"));
+        const doc = el("div");
+        doc.append(el("strong", "Factura simplificada"), document.createTextNode(" (F2)"));
+        t.append(doc, el("div", `Nº ${sale.numSerie}`), el("div", `Fecha ${madrid(sale.soldAt)}`), el("hr"));
+        const lines = el("table");
+        const tb = el("tbody");
+        for (const l of sale.ticket.lines) {
+          const tr = el("tr");
+          const left = el("td", `${l.quantity} × ${l.name}`);
+          tr.append(left, el("td", eur(cents(l.total)), "num"));
+          tb.append(tr);
+        }
+        lines.append(tb);
+        t.append(lines, el("hr"));
+        const sums = el("table");
+        const sb = el("tbody");
+        for (const x of sale.ticket.taxes) {
+          const tr = el("tr");
+          const rate = `${Math.floor(x.rate / 100)}${x.rate % 100 ? `,${String(x.rate % 100).padStart(2, "0")}` : ""}`;
+          tr.append(el("td", `IVA ${rate} % · Base ${eur(cents(x.base))}`), el("td", eur(cents(x.tax)), "num"));
+          sb.append(tr);
+        }
+        const tr = el("tr", null, "big");
+        tr.append(el("td", "TOTAL"), el("td", eur(cents(sale.total)), "num"));
+        sb.append(tr);
+        sums.append(sb);
+        t.append(sums);
+        t.append(
+          el(
+            "div",
+            sale.payment.method === "cash"
+              ? `Efectivo: entregado ${eur(cents(sale.payment.amountTendered))} · cambio ${eur(cents(sale.ticket.change))}`
+              : "Tarjeta",
+          ),
+          el("hr"),
+          el("div", "Ticket emitido sin conexión. IVA incluido.", "c"),
+        );
+      }
+
+      async function refresh() {
+        state = await api.state();
+        if (!state) return;
+        byCode = new Map();
+        for (const p of state.products) for (const b of p.barcodes) byCode.set(b.code, { product: p, units: milli(b.units) || 1000 });
+        $("device").textContent = state.device ? `${state.device.name} · serie ${state.device.series || "—"}` : "";
+        $("pending").textContent = `Pendientes de enviar: ${state.pending}`;
+        $("age").textContent = state.generatedAt ? `Catálogo del ${madrid(state.generatedAt)} (${state.products.length} artículos)` : "";
+        if (state.cannotSell && !lastSale) {
+          msg(state.cannotSell);
+          $("search").disabled = true;
+        }
+        renderCart();
+      }
+
+      // Comprobación de la conexión cada 30 s. Al volver: si no hay una venta a medias, se vuelve solo al TPV
+      // (que envía la cola); si la hay, se avisa y se vuelve con el botón.
+      async function probe() {
+        const up = await api.probe();
+        $("back").hidden = !up;
+        $("net").textContent = up ? "Conexión recuperada" : "";
+        if (up && (cart.length === 0 || lastSale) && !busy) api.back();
+      }
+      $("retry").onclick = probe;
+      $("back").onclick = () => {
+        if (cart.length && !lastSale && !window.confirm("Hay un ticket sin cobrar. ¿Volver al TPV y descartarlo?")) return;
+        api.back();
+      };
+      setInterval(probe, 30000);
+      void refresh();
+    </script>
+  </body>
+</html>

@@ -11,6 +11,9 @@
  * - rawPrint(bytes, printerName?): bytes ESC/POS a la impresora de tickets (cajón).
  * - checkUpdates() / installUpdate(): actualización automática (ver updater.js).
  * - webPanel(rect|null): coloca u oculta el recuadro web del TPV (simyo, «Tarifas Móvil»).
+ * - offlineStatus() / openOffline(): ventas sin conexión pendientes de enviar y abrir la venta sin conexión.
+ * - offline.*: solo para la pantalla de venta sin conexión (src/offline-pos.html); el proceso principal
+ *   rechaza esos mensajes desde cualquier otra página.
  * No se expone nada más al panel.
  */
 const { contextBridge, ipcRenderer, webFrame } = require("electron");
@@ -37,6 +40,28 @@ contextBridge.exposeInMainWorld("aledepovDesktop", {
   // Actualizaciones: comprobar (y descargar en segundo plano) e instalar ya la descargada.
   checkUpdates: () => ipcRenderer.invoke("aledepov:update:check"),
   installUpdate: () => ipcRenderer.invoke("aledepov:update:install"),
+  // Venta sin conexión (ADR-011): pendientes de enviar y el último error; abrir la pantalla sin conexión.
+  offlineStatus: () => ipcRenderer.invoke("tpvap:offline:status"),
+  openOffline: () => ipcRenderer.send("tpvap:offline:open"),
+  offline: {
+    state: () => ipcRenderer.invoke("tpvap:offline:state"),
+    sell: (cart, payment) =>
+      ipcRenderer.invoke("tpvap:offline:sell", {
+        cart: Array.from(cart ?? [], (l) => ({
+          productId: String(l?.productId ?? ""),
+          quantity: String(l?.quantity ?? ""),
+          discount: l?.discount ? String(l.discount) : undefined,
+        })).slice(0, 101),
+        payment:
+          payment?.method === "cash"
+            ? { method: "cash", amountTendered: String(payment.amountTendered ?? "") }
+            : { method: payment?.method === "card" ? "card" : "" },
+      }),
+    print: () => ipcRenderer.invoke("tpvap:offline:print"),
+    drawer: () => ipcRenderer.invoke("tpvap:offline:drawer"),
+    probe: () => ipcRenderer.invoke("tpvap:offline:probe"),
+    back: () => ipcRenderer.send("tpvap:offline:back"),
+  },
   // Recuadro web del TPV: solo la posición (o null para ocultarlo); la dirección la fija la aplicación.
   webPanel: (rect, site) =>
     ipcRenderer.send(
