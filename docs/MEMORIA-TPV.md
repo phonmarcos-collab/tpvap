@@ -19,7 +19,8 @@ S.L. es la empresa que lo usa en tienda.
 ## Arquitectura
 
 TPVAP no guarda datos: carga el panel del servidor por HTTPS; el panel solo habla con la API, la única
-que toca PostgreSQL.
+que toca PostgreSQL. Excepción desde la 1.6.0 (ADR-011 de aledepov-platform): sin conexión vende con una
+copia del catálogo y guarda esas ventas en una cola del equipo hasta enviarlas.
 
 | Pieza | Dónde | Qué hace |
 | --- | --- | --- |
@@ -108,6 +109,7 @@ Del 7 al 20 de diciembre de 2026, el TPV recibió estos PR:
 
 | Versión | Cambios |
 | --- | --- |
+| 1.6.0 | Venta sin conexión (ADR-011): copia del catálogo, cola en disco, serie propia, ticket con QR y envío al volver la red; qrcode-generator 2.0.4 |
 | 1.5.3 | aptpv pasa a tpvap: actualizaciones en `/descargas/tpvap/`, datos en `%APPDATA%\TPVAP` (renombra `%APPDATA%\APTPV`), secretos `TPVAP_SSH_*` |
 | 1.5.2 | semver 7.8.6 en la actualización automática (corrige un ReDoS) |
 | 1.5.1 | La pantalla de inicio se ve al menos 4 segundos |

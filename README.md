@@ -6,7 +6,7 @@
 
 Antes «ALEDEPOV TPV»; desde la 1.2.0 se llama **APTPV** (decisión del titular, 2026-12-04). Al actualizar se sustituye la versión anterior (mismo identificador `es.aledepov.tpv`) y se conservan los datos de `%APPDATA%\ALEDEPOV TPV`.
 
-Aplicación de escritorio que abre **TPV → Tienda** del panel de ALEDEPOV a pantalla completa. Los datos siguen en el servidor: la aplicación no guarda ventas, caja ni clientes en el PC. Decisión técnica en [ADR-007](docs/adr/ADR-007-tpv-escritorio-electron.md).
+Aplicación de escritorio que abre **TPV → Tienda** del panel de ALEDEPOV a pantalla completa. Los datos siguen en el servidor: la aplicación no guarda ventas, caja ni clientes en el PC, salvo la cola de ventas sin conexión hasta enviarla (1.6.0). Decisión técnica en [ADR-007](docs/adr/ADR-007-tpv-escritorio-electron.md).
 
 **Desde la 1.1.0 el TPV solo se usa aquí** (decisión del titular, 2026-12-04): en el navegador, el panel queda para Gestión, Contabilidad y Laboral. La aplicación siempre está conectada al panel; los datos se mantienen en Gestión.
 
@@ -18,7 +18,7 @@ Al abrirla: **pantalla de inicio** mientras conecta y después **Acceso al TPV**
 - **Facturas A4 y listados** con el diálogo de impresión, para elegir impresora.
 - **Puerto serie y USB** (impresora en conexión directa, visor, balanza): se elige el puerto en una lista y el permiso queda guardado solo para el panel.
 - **2º monitor**: se abre solo en la segunda pantalla, a pantalla completa.
-- **Sin conexión**: muestra «No se puede conectar con el panel», con Reintentar y Configuración.
+- **Venta sin conexión** (desde la 1.6.0, [ADR-011](https://github.com/phonmarcos-collab/aledepov-platform/blob/main/docs/adr/ADR-011-tpvap-sin-conexion.md)): si el panel no responde, se sigue vendiendo artículos del catálogo en efectivo o con tarjeta (datáfono), con ticket, QR tributario y cajón. Las ventas se envían solas al volver la conexión. Si no se puede vender sin conexión (desactivada, sin serie, caja cerrada o catálogo de más de 48 h), muestra «No se puede conectar con el panel» con el motivo, Reintentar y Configuración.
 
 ## Instalar en el PC de la tienda
 
@@ -30,7 +30,7 @@ Al abrirla: **pantalla de inicio** mientras conecta y después **Acceso al TPV**
    - **Impresora de tickets**: la POS-80C.
    - **Imprimir los tickets sin diálogo**, **pantalla completa** y **2º monitor en la segunda pantalla**.
 
-Atajos: **F5** recarga, **F11** pantalla completa, **Ctrl+Inicio** vuelve a la Tienda, **Ctrl+Mayús+S** abre la configuración.
+Atajos: **F5** recarga, **F11** pantalla completa, **Ctrl+Inicio** vuelve a la Tienda, **Ctrl+Mayús+S** abre la configuración, **Ctrl+Mayús+O** abre la venta sin conexión.
 
 ## Desarrollo
 
@@ -66,3 +66,15 @@ Antes de publicar una versión, sube `version` en `package.json`.
 
 - **Abrir cajón** con los códigos configurados en el panel (panel → Configuración → Impresora → cajón): se envían en crudo (ESC/POS) a la impresora de tickets de Windows por su cola de impresión, con la API de Windows (`winspool`, desde PowerShell, sin dependencias). Funciona con el controlador de la POS-80C instalado, que tiene ocupado el USB y hacía fallar la conexión directa («USBDevice: Access denied»). También al cobrar en efectivo, según el tipo de cajón del panel.
 - **Ofertas de operadores**: pestañas **Simyo, O2 y Jazztel** sobre el recuadro web del TPV (simyo.es «Tarifas Móvil», o2online.es «Móvil», jazztel.com «Tarifas móvil»). Cada una solo navega por su dominio; las direcciones son fijas en la aplicación.
+
+## 1.6.0
+
+- **Venta sin conexión** (ADR-011 de aledepov-platform; desactivada hasta que la active el administrador en el panel, tras validarlo con la asesoría):
+  - Con el panel abierto, la aplicación guarda una copia del catálogo vendible, la caja abierta y la serie del equipo (`%APPDATA%\TPVAP\offline\snapshot.json`) y cada 30 s envía las ventas pendientes y cuántas quedan: el servidor no deja cerrar la caja mientras queden.
+  - Si el panel no carga o el servidor no responde durante un minuto, abre la pantalla **Venta sin conexión**: artículos por código de barras, referencia o nombre, hasta 400,00 €, efectivo o tarjeta (datáfono). Los precios y el número (`XA2027-000001`, serie propia del equipo) los pone la aplicación con la copia guardada.
+  - Cada venta se apunta en la cola del equipo (`queue.jsonl`, escrita en disco) **antes** de imprimir el ticket. El ticket es una factura simplificada con el QR tributario. En efectivo se abre el cajón con los últimos códigos usados desde el panel.
+  - Al volver la conexión regresa sola al TPV (si no hay un ticket a medias) y envía la cola en orden; si el servidor rechaza una venta, la cola se para ahí y no se pierde nada.
+  - Las llamadas a la API se hacen desde la página del panel, con su sesión: la aplicación no guarda cookies ni credenciales.
+- Nueva dependencia **qrcode-generator 2.0.4** (MIT, sin dependencias, la misma que usa el panel) para el QR del ticket sin conexión.
+- **js-yaml 4.3.3** (de electron-updater y electron-builder): corrige un consumo de recursos sin control (GHSA-2xrw-5p2q-h55j, alto) que hacía fallar la auditoría de la CI.
+- Pruebas: `npm test` (cola, numeración, importes, lotes y QR).

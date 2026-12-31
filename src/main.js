@@ -2,7 +2,9 @@
 
 /**
  * TPVAP (antes APTPV y ALEDEPOV TPV) para Windows (Electron). Abre TPV → Tienda del panel de ALEDEPOV a pantalla completa.
- * No guarda datos de negocio en el equipo: todo sigue en el servidor (una sola base de datos).
+ * Los datos siguen en el servidor (una sola base de datos). Excepción desde la 1.6.0 (ADR-011 de
+ * aledepov-platform): sin conexión vende con una copia del catálogo y guarda esas ventas en una cola
+ * del equipo hasta enviarlas (offline-store.js, offline-sync.js, offline-pos.html).
  *
  * Lo que añade frente al navegador:
  * - Tickets y justificante del cajón sin diálogo por la impresora de tickets elegida (el cajón
@@ -12,7 +14,8 @@
  * - El 2º monitor se abre en la segunda pantalla, a pantalla completa.
  * - Solo navega por el panel; los enlaces externos se abren en el navegador del sistema.
  *
- * Atajos: F5 recarga, F11 pantalla completa, Ctrl+Mayús+S configuración de este equipo.
+ * Atajos: F5 recarga, F11 pantalla completa, Ctrl+Mayús+S configuración de este equipo, Ctrl+Mayús+O
+ * venta sin conexión.
  */
 const fs = require("node:fs");
 const path = require("node:path");
@@ -23,6 +26,7 @@ const {
   WebContentsView,
   dialog,
   ipcMain,
+  net,
   screen: displays,
   session,
   shell,
@@ -53,6 +57,7 @@ const ICON = path.join(__dirname, "..", "build", "icon.png");
 const PRELOAD = path.join(__dirname, "preload.js");
 const updater = require("./updater");
 const rawPrint = require("./raw-print");
+const { createOfflineSync, offlineDir } = require("./offline-sync");
 let main = null;
 let settings = null;
 
@@ -65,6 +70,36 @@ const sameOrigin = (url) => {
 };
 
 const startUrl = () => new URL("/tpv/tienda", config.get().url).toString();
+
+// Venta sin conexión (ADR-011): cola e instantánea en %APPDATA%\TPVAP\offline (offline-sync.js).
+const OFFLINE_POS = path.join(__dirname, "offline-pos.html");
+const offline = createOfflineSync({
+  dir: offlineDir(app.getPath("userData")),
+  isPanel: (wc) => sameOrigin(wc.getURL()),
+});
+/**
+ * ¿Es la pantalla de venta sin conexión? Se compara la ruta del archivo, no el texto de la URL (en Windows
+ * la letra de unidad, las barras y los espacios pueden venir codificados de otra forma). El panel nunca
+ * llega a file:// (guard), así que solo esta página local puede usar estos mensajes.
+ */
+function isOfflinePosUrl(raw) {
+  try {
+    const u = new URL(raw);
+    if (u.protocol !== "file:") return false;
+    const norm = (p) => {
+      const x = p.replace(/\\/g, "/").replace(/^\/([A-Za-z]:)/, "$1");
+      return process.platform === "win32" ? x.toLowerCase() : x;
+    };
+    return norm(decodeURIComponent(u.pathname)) === norm(OFFLINE_POS);
+  } catch {
+    return false;
+  }
+}
+/** Mensaje de la ventana principal y desde la pantalla de venta sin conexión (no desde el panel ni otra). */
+const fromOfflinePos = (event) =>
+  !!main && event.sender === main.webContents && isOfflinePosUrl(event.senderFrame?.url ?? "");
+/** Mensaje del panel en la ventana principal. */
+const fromPanel = (event) => !!main && event.sender === main.webContents && sameOrigin(event.senderFrame?.url ?? "");
 
 function openExternal(url) {
   try {
@@ -227,11 +262,116 @@ ipcMain.handle("aledepov:update:install", (event) => {
   return updater.installNow();
 });
 
+/**
+ * Sin conexión con el panel: la pantalla de venta sin conexión si se puede vender (venta activada, serie,
+ * caja abierta y catálogo reciente); si no, la página «Sin conexión» con el motivo.
+ */
 function showOffline(reason) {
+  const { cannotSell, pending } = offline.state();
+  if (!cannotSell) {
+    void main?.loadFile(OFFLINE_POS, { query: { url: config.get().url } });
+    return;
+  }
   void main?.loadFile(path.join(__dirname, "offline.html"), {
-    query: { url: config.get().url, error: String(reason ?? "") },
+    query: { url: config.get().url, error: String(reason ?? ""), sell: cannotSell, pending: String(pending) },
   });
 }
+
+/** ¿Responde el servidor? (ruta pública de salud, sin cookies). */
+async function serverUp() {
+  try {
+    const res = await net.fetch(new URL("/api/v1/health", config.get().url).toString(), {
+      cache: "no-store",
+      signal: AbortSignal.timeout(8000),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+// Con el panel abierto: cada 30 s se envía la cola y se comprueba el servidor. Si no responde dos
+// veces seguidas (1 minuto), se pasa a la venta sin conexión (si se puede): el panel ya no funciona.
+let healthFailures = 0;
+setInterval(async () => {
+  if (!main || main.isDestroyed()) return;
+  const wc = main.webContents;
+  if (!sameOrigin(wc.getURL())) return;
+  if (await serverUp()) {
+    healthFailures = 0;
+    void offline.sync(wc);
+    return;
+  }
+  healthFailures += 1;
+  if (healthFailures >= 2 && !offline.state().cannotSell) {
+    healthFailures = 0;
+    showOffline("El servidor no responde");
+  }
+}, offline.SYNC_EVERY_MS).unref?.();
+
+// Pantalla de venta sin conexión (src/offline-pos.html): solo ella usa estos mensajes.
+ipcMain.handle("tpvap:offline:state", (event) => {
+  if (!fromOfflinePos(event)) return null;
+  const s = offline.state();
+  const snap = s.snapshot;
+  return {
+    cannotSell: s.cannotSell,
+    pending: s.pending,
+    url: config.get().url,
+    version: app.getVersion(),
+    device: snap?.device ?? null,
+    session: snap?.session ?? null,
+    issuer: snap?.issuer ?? null,
+    generatedAt: snap?.generatedAt ?? null,
+    products: snap?.products ?? [],
+  };
+});
+
+const shortStr = (v, max) => (typeof v === "string" && v.length <= max ? v : null);
+ipcMain.handle("tpvap:offline:sell", (event, req) => {
+  if (!fromOfflinePos(event)) return { ok: false, error: "origen no permitido" };
+  const cart = Array.isArray(req?.cart) ? req.cart.slice(0, 101) : [];
+  const lines = cart.map((l) => ({
+    productId: shortStr(l?.productId, 64),
+    quantity: shortStr(l?.quantity, 16),
+    discount: shortStr(l?.discount, 16) ?? undefined,
+  }));
+  const p = req?.payment;
+  const payment =
+    p?.method === "cash"
+      ? { method: "cash", amountTendered: shortStr(p.amountTendered, 16) ?? "" }
+      : p?.method === "card"
+        ? { method: "card" }
+        : null;
+  try {
+    return { ok: true, ...offline.sell(lines, payment) };
+  } catch (e) {
+    return { ok: false, error: String(e?.message ?? e).slice(0, 300) };
+  }
+});
+
+ipcMain.handle("tpvap:offline:print", async (event) => {
+  if (!fromOfflinePos(event)) return { ok: false, reason: "origen no permitido" };
+  return printFrom(event.sender, true);
+});
+
+ipcMain.handle("tpvap:offline:drawer", async (event) => {
+  if (!fromOfflinePos(event)) return { ok: false, reason: "origen no permitido" };
+  const d = offline.device();
+  if (!rawPrint.validBytes(d.drawer)) return { ok: false, reason: "El cajón aún no se ha abierto nunca desde el panel en este equipo" };
+  return rawPrint.sendRaw(panelPrinter?.name || d.printer || config.get().printer, d.drawer);
+});
+
+ipcMain.handle("tpvap:offline:probe", (event) => (fromOfflinePos(event) ? serverUp() : false));
+ipcMain.on("tpvap:offline:back", (event) => {
+  if (fromOfflinePos(event)) void main?.loadURL(startUrl());
+});
+
+// Desde el panel: ventas sin conexión pendientes de enviar (y el último error), y abrir la venta sin conexión.
+ipcMain.handle("tpvap:offline:status", (event) => (fromPanel(event) ? offline.status() : null));
+ipcMain.on("tpvap:offline:open", (event) => {
+  if (fromPanel(event)) showOffline("");
+});
 
 /* ------------------------------------------------------------- pantalla de inicio */
 
@@ -313,6 +453,14 @@ function createMain() {
   main.webContents.once("dom-ready", () => splashStatus("Abriendo el TPV"));
   main.webContents.on("did-fail-load", (_e, code, description, _url, isMainFrame) => {
     if (isMainFrame && code !== -3) showOffline(description);
+  });
+  // Panel cargado: se envía la cola pendiente y se renueva la instantánea (unos segundos después, cuando
+  // el dependiente ya está identificado si hacía falta; si no, se reintenta cada 30 s).
+  main.webContents.on("did-finish-load", () => {
+    if (!sameOrigin(main?.webContents.getURL() ?? "")) return;
+    setTimeout(() => {
+      if (main && !main.isDestroyed()) void offline.sync(main.webContents, { forceSnapshot: true });
+    }, 5000);
   });
   // «Pedir confirmación de cierre» (Opciones → Apariencia): el panel bloquea la descarga y Electron,
   // sin este manejador, cancelaría el cierre en silencio. Se pregunta con un diálogo nativo.
@@ -423,7 +571,13 @@ ipcMain.on("aledepov:printer", (event, p) => {
   if (!p || typeof p !== "object") return;
   const name = typeof p.name === "string" ? p.name.trim().slice(0, 200) : "";
   panelPrinter = { name, silent: p.silent !== false };
+  // Para imprimir sin conexión (el panel no está): se guarda la última impresora indicada.
+  if (name && offline.device().printer !== name) offline.saveDevice({ printer: name });
 });
+
+/** ¿Es la orden de abrir el cajón (ESC p m t1 t2 o DLE DC4 1 m t)? Solo eso se guarda para sin conexión. */
+const isDrawerPulse = (b) =>
+  b.length >= 3 && b.length <= 8 && ((b[0] === 27 && b[1] === 112) || (b[0] === 16 && b[1] === 20));
 
 // Envío en crudo (ESC/POS) a la impresora de tickets de Windows por su cola (modo RAW): abre el cajón
 // con los códigos configurados en el panel aunque el controlador tenga ocupado el USB (raw-print.js).
@@ -434,18 +588,18 @@ ipcMain.handle("aledepov:raw", async (event, req) => {
   const bytes = req && Array.isArray(req.bytes) ? req.bytes : null;
   if (!rawPrint.validBytes(bytes)) return { ok: false, reason: "Códigos no válidos" };
   const asked = req && typeof req.printerName === "string" ? req.printerName.trim().slice(0, 200) : "";
-  const name = asked || panelPrinter?.name || config.get().printer;
-  return rawPrint.sendRaw(name, bytes);
+  const name = asked || panelPrinter?.name || offline.device().printer || config.get().printer;
+  const result = await rawPrint.sendRaw(name, bytes);
+  if (result.ok && isDrawerPulse(bytes)) offline.saveDevice({ drawer: bytes });
+  return result;
 });
 
-ipcMain.handle("aledepov:print", async (event, kind) => {
-  if (!sameOrigin(event.sender.getURL())) return { ok: false, reason: "origen no permitido" };
+/** Imprime la página de wc: ticket (sin diálogo por la impresora de tickets) o documento (diálogo). */
+async function printFrom(wc, ticket) {
   const c = config.get();
-  const ticket = kind === "ticket";
-  const printerName = panelPrinter?.name || c.printer;
+  const printerName = panelPrinter?.name || offline.device().printer || c.printer;
   const silent = ticket && (panelPrinter ? panelPrinter.silent : c.silentPrint);
-  const print = (opts) =>
-    new Promise((resolve) => event.sender.print(opts, (ok, reason) => resolve({ ok, reason: ok ? null : reason })));
+  const print = (opts) => new Promise((resolve) => wc.print(opts, (ok, reason) => resolve({ ok, reason: ok ? null : reason })));
   const result = await print({
     silent,
     printBackground: true,
@@ -455,7 +609,7 @@ ipcMain.handle("aledepov:print", async (event, kind) => {
   // La impresión sin diálogo falló (impresora apagada, renombrada o sin papel): se avisa y se
   // ofrece imprimir eligiendo la impresora, para que el ticket no se pierda sin que nadie lo sepa.
   if (!result.ok && silent && result.reason !== "cancelled") {
-    const owner = BrowserWindow.fromWebContents(event.sender) ?? main;
+    const owner = BrowserWindow.fromWebContents(wc) ?? main;
     const { response } = await dialog.showMessageBox(owner, {
       type: "error",
       title: "No se pudo imprimir",
@@ -468,6 +622,11 @@ ipcMain.handle("aledepov:print", async (event, kind) => {
     if (response === 0) return print({ silent: false, printBackground: true });
   }
   return result;
+}
+
+ipcMain.handle("aledepov:print", async (event, kind) => {
+  if (!sameOrigin(event.sender.getURL())) return { ok: false, reason: "origen no permitido" };
+  return printFrom(event.sender, kind === "ticket");
 });
 
 /* ------------------------------------------------------------------- configuración */
@@ -536,6 +695,7 @@ function setupMenu() {
         label: "TPV",
         submenu: [
           { label: "Ir al TPV", accelerator: "Ctrl+Home", click: () => void main?.loadURL(startUrl()) },
+          { label: "Vender sin conexión", accelerator: "Ctrl+Shift+O", click: () => showOffline("") },
           { label: "Recargar", accelerator: "F5", click: () => main?.webContents.reload() },
           { label: "Pantalla completa", accelerator: "F11", click: () => main?.setFullScreen(!main.isFullScreen()) },
           { type: "separator" },
